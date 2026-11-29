@@ -88,6 +88,21 @@ static unsigned get_pitch_alignment(struct bo *bo)
 	}
 }
 
+/*
+ * NV12 normally gets the Venus layout (scanlines rounded up, chroma after the padded luma), which
+ * the video encoder/decoder and the display need. A camera writes the chroma right after
+ * stride * height lines, so a camera buffer that none of those touch is laid out packed: the
+ * camera HAL can then hand it to the camera directly instead of capturing into its own buffer and
+ * copying every frame with the CPU.
+ */
+static bool msm_use_packed_nv12(struct bo *bo)
+{
+	return bo->meta.format == DRM_FORMAT_NV12 && bo->meta.tiling != MSM_UBWC_TILING &&
+	       (bo->meta.use_flags & BO_USE_CAMERA_WRITE) &&
+	       !(bo->meta.use_flags &
+		 (BO_USE_HW_VIDEO_ENCODER | BO_USE_HW_VIDEO_DECODER | BO_USE_SCANOUT));
+}
+
 static void msm_calculate_layout(struct bo *bo)
 {
 	uint32_t width, height;
@@ -109,9 +124,14 @@ static void msm_calculate_layout(struct bo *bo)
 
 		y_stride = ALIGN(width, get_pitch_alignment(bo));
 		uv_stride = ALIGN(width, get_pitch_alignment(bo));
-		y_scanline = ALIGN(height, VENUS_SCANLINE_ALIGN * 2);
-		uv_scanline = ALIGN(DIV_ROUND_UP(height, 2),
-				    VENUS_SCANLINE_ALIGN * (bo->meta.tiling ? 2 : 1));
+		if (msm_use_packed_nv12(bo)) {
+			y_scanline = height;
+			uv_scanline = DIV_ROUND_UP(height, 2);
+		} else {
+			y_scanline = ALIGN(height, VENUS_SCANLINE_ALIGN * 2);
+			uv_scanline = ALIGN(DIV_ROUND_UP(height, 2),
+					    VENUS_SCANLINE_ALIGN * (bo->meta.tiling ? 2 : 1));
+		}
 		y_plane = y_stride * y_scanline;
 		uv_plane = uv_stride * uv_scanline;
 
