@@ -95,12 +95,35 @@ static unsigned get_pitch_alignment(struct bo *bo)
  * camera HAL can then hand it to the camera directly instead of capturing into its own buffer and
  * copying every frame with the CPU.
  */
+/*
+ * vendor.minigbm.packed_camera_scanout=true lets camera buffers with scanout usage (a camera preview
+ * on a SurfaceView) be packed too. Only for devices whose composer never puts NV12 layers on a
+ * display plane, e.g. one that composes every layer on the GPU.
+ */
+static bool should_pack_camera_scanout(void)
+{
+#ifdef __ANDROID__
+	static bool prop_parsed = false, prop_value = false;
+	if (!prop_parsed) {
+		const char *prop_buf = drv_get_os_option("vendor.minigbm.packed_camera_scanout");
+		prop_value = prop_buf && !strcmp(prop_buf, "true");
+		prop_parsed = true;
+	}
+	return prop_value;
+#else
+	return false;
+#endif
+}
+
 static bool msm_use_packed_nv12(struct bo *bo)
 {
+	uint64_t venus_users = BO_USE_HW_VIDEO_ENCODER | BO_USE_HW_VIDEO_DECODER;
+
+	if (!should_pack_camera_scanout())
+		venus_users |= BO_USE_SCANOUT;
+
 	return bo->meta.format == DRM_FORMAT_NV12 && bo->meta.tiling != MSM_UBWC_TILING &&
-	       (bo->meta.use_flags & BO_USE_CAMERA_WRITE) &&
-	       !(bo->meta.use_flags &
-		 (BO_USE_HW_VIDEO_ENCODER | BO_USE_HW_VIDEO_DECODER | BO_USE_SCANOUT));
+	       (bo->meta.use_flags & BO_USE_CAMERA_WRITE) && !(bo->meta.use_flags & venus_users);
 }
 
 static void msm_calculate_layout(struct bo *bo)
